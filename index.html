@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Random Walks and the Gambler's Ruin</title>
+<meta name="claude:search" content="An interactive simulator of random walks and the gambler's ruin problem. Set the chance of winning a round, the starting capital and the target, then watch up to 500 walkers play until they go broke or reach the goal, compared live with the exact formulas. A free-walk mode shows the square-root spread and bell curve of an unbounded random walk. A classroom probability lab in the spirit of a Galton board.">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Jost:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<style>
+/* VOICE: calm classroom lab, same family as the P Lacoste projects page
+   IDEA: a gaming-table ledger: each line is one gambler's capital, round after round
+   PICTURE: the live canvas of walks trapped between the ruin floor and the goal ceiling
+   COLOUR/TYPE: sea-glass ground, terracotta = ruin, deep teal = goal; Jost (Futura-like)
+   LAYOUT: plot + control column, live tallies, two charts, then the maths */
+:root{color-scheme:light dark;--bg:light-dark(#d7e5e8,#0e191c);--card:light-dark(#edf5f6,#15252a);--ink:light-dark(#1b292d,#e2eef0);--mute:light-dark(#566a70,#94aab0);--line:light-dark(#c4d6da,#26393f);--red:light-dark(#c4513a,#e9765c);--teal:light-dark(#1d7469,#4cc2b2);--field:light-dark(#fff,#0f1d21)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Jost,"Century Gothic",Futura,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-weight:600;line-height:1.1;margin:0;text-wrap:balance}
+.wrap{max-width:1240px;margin:0 auto;padding:0 max(4vw,16px)}
+.card{background:var(--card);border-radius:14px;box-shadow:0 1px 0 var(--line),0 10px 28px -20px #0005}
+button{font:inherit;color:inherit;cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+header{text-align:center;padding:30px 0 20px}
+header h1{color:var(--red);font-size:clamp(30px,5vw,46px);letter-spacing:.06em;text-transform:uppercase}
+header p{margin:8px 0 0;color:var(--mute);font-size:14px;letter-spacing:.12em;text-transform:uppercase}
+.seg{display:inline-flex;gap:4px;padding:4px;margin-top:18px;border-radius:999px;background:var(--card);box-shadow:0 1px 0 var(--line)}
+.seg button{border:0;background:none;padding:9px 20px;min-height:44px;border-radius:999px;font-weight:500}
+.seg button[aria-pressed=true]{background:var(--red);color:#fff}
+</style>
+<header class="wrap">
+  <h1>Random Walks and the Gambler's Ruin</h1>
+  <div class="seg" role="group" aria-label="Mode">
+    <button data-mode="ruin" aria-pressed="true">Gambler's ruin</button>
+    <button data-mode="free" aria-pressed="false">Free walk</button>
+  </div>
+</header>
+
+<style>
+.main{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:16px;align-items:start}
+.plot{padding:14px 14px 10px}
+.fig{position:relative;height:clamp(340px,56vh,540px)}.fig>canvas{position:absolute;inset:0;width:100%;height:100%}
+#story{margin:8px 4px 0;font-size:15px;color:var(--mute)}#story b{color:var(--ink);font-weight:600}
+.ctrl{padding:18px 18px 14px;display:grid;gap:14px}
+.ctl{display:grid;gap:2px;font-size:15px}.hint{font-size:13px;color:var(--mute);line-height:1.35}.ctl span{display:flex;justify-content:space-between;gap:8px}.ctl b{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+input[type=range]{width:100%;height:28px;accent-color:var(--red)}
+.btns{display:grid;grid-template-columns:1.4fr 1fr 1fr;gap:8px}
+.btns button,.presets button{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--field);font-weight:500}
+.btns .pri{background:var(--red);border-color:var(--red);color:#fff}
+.presets{display:grid;gap:6px}.presets>span{font-size:13px;color:var(--mute)}
+.presets button[aria-pressed=true]{background:var(--teal);border-color:var(--teal);color:#fff}
+.presets div{display:flex;flex-wrap:wrap;gap:6px}.presets button{min-height:36px;padding:4px 10px;font-size:14px}
+body.free .ruin,body:not(.free) .free{display:none!important}
+@media(max-width:860px){.main{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="wrap main">
+  <div class="card plot">
+    <div class="fig" id="fig"><canvas id="cv" aria-label="Random walk paths"></canvas></div>
+    <p id="story"></p>
+  </div>
+  <aside class="card ctrl" aria-label="Settings">
+    <label class="ctl"><span>Win chance per round <b id="pV"></b></span><input type="range" id="p" min="0.3" max="0.7" step="0.001" value="0.5"></label>
+    <label class="ctl ruin"><span>Goal N <b id="NV"></b></span><input type="range" id="N" min="2" max="100" value="20"></label>
+    <label class="ctl ruin"><span>Starting capital k <b id="kV"></b></span><input type="range" id="k" min="1" max="19" value="10"></label>
+    <label class="ctl ruin"><span>Stake per round <b id="stV"></b></span><input type="range" id="st" min="1" max="10" value="1"><small class="hint">A bet never exceeds the coins you hold or the coins you still need.</small></label>
+    <label class="ctl free"><span>Rounds per walk <b id="TV"></b></span><input type="range" id="T" min="20" max="2000" step="10" value="400"></label>
+    <label class="ctl"><span>Walkers <b id="WV"></b></span><input type="range" id="W" min="1" max="500" value="1"></label>
+    <label class="ctl"><span>Speed <b id="sV"></b></span><input type="range" id="sp" min="0" max="10" value="0"></label>
+    <div class="btns"><button id="run" class="pri">Run</button><button id="step">Step</button><button id="reset">Reset</button></div>
+    <div class="presets ruin"><span>Try a scenario</span><div id="pre"></div></div>
+    <button id="ibt" class="ibt" aria-expanded="false" aria-controls="ib">IB style questions <span aria-hidden="true">▾</span></button>
+    <button id="png" hidden style="min-height:40px;border-radius:10px;border:1px solid var(--line);background:none">Save picture (PNG)</button>
+  </aside>
+</section>
+
+<style>
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:16px}
+.tile{padding:14px 16px;display:grid;gap:2px}
+.tile span{font-size:14px;color:var(--mute)}.tile b{font-size:30px;font-weight:600;line-height:1.1;font-variant-numeric:tabular-nums}
+.tile small{font-size:13px;color:var(--mute)}.tile.t b{color:var(--teal)}.tile.r b{color:var(--red)}
+</style>
+<section class="wrap"><div class="tiles" id="tiles" aria-live="polite"></div></section>
+<!--IB-START-->
+<style>
+.ibp{padding:clamp(18px,3vw,32px);margin-top:16px}
+.ibhead h2{font-size:26px;color:var(--red)}.ibhead p{margin:6px 0 12px;max-width:75ch}
+.ibdl{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ibdl a{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--field);color:var(--ink);text-decoration:none;font-weight:500}
+.ibdl span{font-size:14px;color:var(--mute)}
+.ibtabs{display:flex;flex-wrap:wrap;gap:6px;margin:18px 0 6px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.ibtabs button{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--field);font-weight:500}
+.ibtabs button[aria-selected=true]{background:var(--red);border-color:var(--red);color:#fff}
+@media(max-width:700px){.ibtabs button span{display:none}}
+.ibq h3{font-size:21px;margin:12px 0 6px}.ibq .mkt{color:var(--mute);font-weight:400;white-space:nowrap}
+.stem{margin:6px 0 10px;max-width:75ch}
+.part{display:grid;grid-template-columns:2.4em minmax(0,1fr);gap:4px;padding:10px 0;border-top:1px solid var(--line);max-width:80ch}
+.part .lbl{font-weight:600}
+.sets{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.set,.solb{min-height:40px;padding:0 14px;border-radius:10px;border:1px solid var(--teal);background:none;color:var(--teal);font-weight:500;font-size:15px}
+.set[aria-pressed=true]{background:var(--teal);color:#fff}
+.solb{margin-top:12px;border-color:var(--red);color:var(--red)}.solb[aria-expanded=true]{background:var(--red);color:#fff}
+.sol{margin-top:12px;padding:14px 16px;border-radius:12px;background:var(--field);max-width:85ch}
+.msn{font-size:14px;color:var(--mute);margin:0 0 10px}
+.msr{display:grid;grid-template-columns:4.6em minmax(0,1fr);gap:6px;padding:5px 0}.msr .ml{font-weight:600}
+.msr.note{font-size:14px;color:var(--mute);font-style:italic}
+.mk{color:var(--teal);white-space:nowrap}
+.ibt{min-height:44px;border-radius:10px;border:1px solid var(--teal);background:var(--teal);color:#fff;font-weight:500}
+.ibt[aria-expanded=true]{background:none;color:var(--teal)}
+</style>
+<section class="wrap" id="ib" hidden>
+  <div class="card ibp">
+    <div class="ibhead"><h2>IB style questions</h2><p>Five questions for IB Mathematics: Analysis and Approaches HL, 80 marks in total. A GDC is allowed unless a part says “show that” or “prove”. Throughout, a player wins one coin in each round with probability <i>p</i> and loses one coin with probability <i>q</i> = 1 − <i>p</i>. Rounds are independent.</p>
+      <div class="ibdl"><a href="ib-style-questions.pdf" download data-pdf>Questions (PDF)</a><a href="ib-style-markscheme.pdf" download data-pdf>Markscheme (PDF)</a><span id="dlmsg" role="status"></span></div>
+    </div>
+    <div class="ibtabs" role="tablist" aria-label="Questions"><button role="tab" data-q="1" aria-selected="true">Q1<span> · The free random walk</span></button><button role="tab" data-q="2" aria-selected="false">Q2<span> · The fair game</span></button><button role="tab" data-q="3" aria-selected="false">Q3<span> · The unfair game</span></button><button role="tab" data-q="4" aria-selected="false">Q4<span> · How long the game lasts</span></button><button role="tab" data-q="5" aria-selected="false">Q5<span> · Simulation inquiry</span></button></div>
+    <article class="ibq" id="ibq1" role="tabpanel"><h3>Question 1: The free random walk <span class="mkt">[17 marks]</span></h3><p class="stem">A walker starts at 0. In round <i>i</i> the walker moves <i>X<sub>i</sub></i> = +1 with probability <i>p</i> or <i>X<sub>i</sub></i> = −1 with probability <i>q</i>. After <i>n</i> rounds the position is<span class="eq m"><i>S<sub>n</sub></i> = <i>X</i><sub>1</sub> + <i>X</i><sub>2</sub> + ⋯ + <i>X<sub>n</sub></i></span></p><div class="part"><span class="lbl">(a)</span><div class="txt">Show that E(<i>X<sub>i</sub></i>) = 2<i>p</i> − 1 and Var(<i>X<sub>i</sub></i>) = 4<i>pq</i>. <span class="mkt">[3]</span></div></div><div class="part"><span class="lbl">(b)</span><div class="txt">Let <i>W</i> be the number of rounds the walker wins out of <i>n</i>. State the distribution of <i>W</i> and show that <i>S<sub>n</sub></i> = 2<i>W</i> − <i>n</i>. <span class="mkt">[2]</span></div></div><div class="part"><span class="lbl">(c)</span><div class="txt">Hence find E(<i>S<sub>n</sub></i>) and Var(<i>S<sub>n</sub></i>) in terms of <i>n</i>, <i>p</i> and <i>q</i>. <span class="mkt">[3]</span></div></div><p class="stem">In the rest of this question <i>p</i> = ½.</p><div class="part"><span class="lbl">(d)</span><div class="txt">Find the probability that after 400 rounds the walker is at position 20 or higher. <span class="mkt">[3]</span><div class="sets"><button class="set" data-id="q1d" aria-pressed="false">Set up simulator</button></div></div></div><div class="part"><span class="lbl">(e)</span><div class="txt">A student claims that if the number of rounds is multiplied by 4, the typical distance from 0 is also multiplied by 4. Explain why the claim is wrong and state the correct factor. <span class="mkt">[2]</span></div></div><div class="part"><span class="lbl">(f)</span><div class="txt">Show that the probability that the walker is back at 0 after 2<i>m</i> rounds is<span class="eq m">P(<i>S</i><sub>2<i>m</i></sub> = 0) = <sup>2<i>m</i></sup>C<sub><i>m</i></sub> / 4<sup><i>m</i></sup></span>and evaluate it for <i>m</i> = 10. <span class="mkt">[4]</span><div class="sets"><button class="set" data-id="q1f" aria-pressed="false">Set up simulator</button></div></div></div><button class="solb" aria-expanded="false">Show solution</button><div class="sol" hidden><p class="msn">Marks follow IB conventions: <b>M</b> = method, <b>A</b> = accuracy (depends on the preceding M), <b>R</b> = reasoning, <b>AG</b> = answer given (no extra mark for writing it). Award follow-through (FT) marks for correct work based on an earlier wrong answer, unless the question is a “show that”.</p><div class="msr"><span class="ml">(a)</span><div>E(<i>X<sub>i</sub></i>) = (1)<i>p</i> + (−1)<i>q</i> = <i>p</i> − (1 − <i>p</i>) = 2<i>p</i> − 1 <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>E(<i>X<sub>i</sub></i><sup>2</sup>) = 1, so Var(<i>X<sub>i</sub></i>) = 1 − (2<i>p</i> − 1)<sup>2</sup> <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>= 4<i>p</i> − 4<i>p</i><sup>2</sup> = 4<i>p</i>(1 − <i>p</i>) = 4<i>pq</i> <b class="mk">A1 AG</b> [3]</div></div><div class="msr"><span class="ml">(b)</span><div><i>W</i> ~ B(<i>n</i>, <i>p</i>) <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div><i>S<sub>n</sub></i> = (+1)<i>W</i> + (−1)(<i>n</i> − <i>W</i>) = 2<i>W</i> − <i>n</i> <b class="mk">R1 AG</b> [2]</div></div><div class="msr"><span class="ml">(c)</span><div>E(<i>S<sub>n</sub></i>) = 2E(<i>W</i>) − <i>n</i> = 2<i>np</i> − <i>n</i> = <i>n</i>(2<i>p</i> − 1) <b class="mk">M1 A1</b></div></div><div class="msr"><span class="ml"></span><div>Var(<i>S<sub>n</sub></i>) = 2<sup>2</sup> Var(<i>W</i>) = 4<i>npq</i> <b class="mk">A1</b> [3]</div></div><div class="msr note"><span></span><div>Accept E(<i>S<sub>n</sub></i>) = <i>n</i>E(<i>X<sub>i</sub></i>) and Var(<i>S<sub>n</sub></i>) = <i>n</i>Var(<i>X<sub>i</sub></i>) by independence.</div></div><div class="msr"><span class="ml">(d)</span><div><i>S</i><sub>400</sub> ≥ 20 ⇔ 2<i>W</i> − 400 ≥ 20 ⇔ <i>W</i> ≥ 210 <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div><i>W</i> ~ B(400, 0.5), P(<i>W</i> ≥ 210) = 1 − P(<i>W</i> ≤ 209) <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>= 0.171 <b class="mk">A1</b> [3]</div></div><div class="msr note"><span></span><div>A normal approximation with a continuity correction, N(200, 100) and P(<i>W</i> &gt; 209.5), also gives 0.171: award full marks. Without the correction (0.159): <b>M1 M1 A0</b>.</div></div><div class="msr"><span class="ml">(e)</span><div>For <i>p</i> = ½, SD(<i>S<sub>n</sub></i>) = 2√(<i>n</i> · ½ · ½) = √<i>n</i>, so the typical distance grows like √<i>n</i>, not <i>n</i> <b class="mk">R1</b></div></div><div class="msr"><span class="ml"></span><div>Multiplying <i>n</i> by 4 multiplies the SD by √4 = 2 <b class="mk">A1</b> [2]</div></div><div class="msr"><span class="ml">(f)</span><div><i>S</i><sub>2<i>m</i></sub> = 0 ⇔ <i>W</i> = <i>m</i> (equal numbers of wins and losses) <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>P(<i>W</i> = <i>m</i>) = <sup>2<i>m</i></sup>C<sub><i>m</i></sub>(½)<sup><i>m</i></sup>(½)<sup><i>m</i></sup> <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>= <sup>2<i>m</i></sup>C<sub><i>m</i></sub> / 4<sup><i>m</i></sup> <b class="mk">A1 AG</b></div></div><div class="msr"><span class="ml"></span><div><i>m</i> = 10: 184756 / 1048576 = 0.176 <b class="mk">A1</b> [4]</div></div></div></article><article class="ibq" id="ibq2" role="tabpanel" hidden><h3>Question 2: The fair game <span class="mkt">[13 marks]</span></h3><p class="stem">A player starts with <i>k</i> coins, where 0 &lt; <i>k</i> &lt; <i>N</i>, and plays until they have either <i>N</i> coins (the goal) or 0 coins (ruin). Let <i>P<sub>k</sub></i> be the probability that a player who has <i>k</i> coins reaches the goal. In this question <i>p</i> = <i>q</i> = ½.</p><div class="part"><span class="lbl">(a)</span><div class="txt">By considering the outcome of the first round, explain why<span class="eq m"><i>P<sub>k</sub></i> = ½<i>P</i><sub><i>k</i>+1</sub> + ½<i>P</i><sub><i>k</i>−1</sub>, &nbsp; <i>P</i><sub>0</sub> = 0, &nbsp; <i>P<sub>N</sub></i> = 1</span> <span class="mkt">[3]</span></div></div><div class="part"><span class="lbl">(b)</span><div class="txt">Show that <i>P</i><sub><i>k</i>+1</sub> − <i>P<sub>k</sub></i> = <i>P<sub>k</sub></i> − <i>P</i><sub><i>k</i>−1</sub>. Hence prove that <i>P<sub>k</sub></i> = <i>k</i>/<i>N</i>. <span class="mkt">[5]</span></div></div><div class="part"><span class="lbl">(c)</span><div class="txt">A player starts with 2 coins and aims for 40. Find the probability that they are ruined, and comment on whether the game seems “fair” to this player. <span class="mkt">[2]</span><div class="sets"><button class="set" data-id="q2c" aria-pressed="false">Set up simulator</button></div></div></div><div class="part"><span class="lbl">(d)</span><div class="txt">Let <i>F</i> be the number of coins the player holds when the game ends. Show that E(<i>F</i>) = <i>k</i>, and explain what this shows about the game. <span class="mkt">[3]</span></div></div><button class="solb" aria-expanded="false">Show solution</button><div class="sol" hidden><p class="msn">Marks follow IB conventions: <b>M</b> = method, <b>A</b> = accuracy (depends on the preceding M), <b>R</b> = reasoning, <b>AG</b> = answer given (no extra mark for writing it). Award follow-through (FT) marks for correct work based on an earlier wrong answer, unless the question is a “show that”.</p><div class="msr"><span class="ml">(a)</span><div>After the first round the player has <i>k</i> + 1 coins with probability ½ or <i>k</i> − 1 coins with probability ½ <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>Rounds are independent, so from there the player faces the same problem with the new fortune: the chance of success is <i>P</i><sub><i>k</i>+1</sub> or <i>P</i><sub><i>k</i>−1</sub> <b class="mk">R1</b></div></div><div class="msr"><span class="ml"></span><div>With 0 coins the game is already lost, so <i>P</i><sub>0</sub> = 0; with <i>N</i> coins it is already won, so <i>P<sub>N</sub></i> = 1 <b class="mk">A1</b> [3]</div></div><div class="msr"><span class="ml">(b)</span><div>2<i>P<sub>k</sub></i> = <i>P</i><sub><i>k</i>+1</sub> + <i>P</i><sub><i>k</i>−1</sub> <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div><i>P</i><sub><i>k</i>+1</sub> − <i>P<sub>k</sub></i> = <i>P<sub>k</sub></i> − <i>P</i><sub><i>k</i>−1</sub> <b class="mk">A1 AG</b></div></div><div class="msr"><span class="ml"></span><div>The differences are constant, so <i>P</i><sub>0</sub>, <i>P</i><sub>1</sub>, …, <i>P<sub>N</sub></i> is an arithmetic sequence <b class="mk">R1</b></div></div><div class="msr"><span class="ml"></span><div>With <i>P</i><sub>0</sub> = 0 and common difference <i>d</i>, <i>P<sub>k</sub></i> = <i>kd</i> <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div><i>P<sub>N</sub></i> = <i>Nd</i> = 1, so <i>d</i> = 1/<i>N</i> and <i>P<sub>k</sub></i> = <i>k</i>/<i>N</i> <b class="mk">A1 AG</b> [5]</div></div><div class="msr"><span class="ml">(c)</span><div>P(ruin) = 1 − 2/40 = 0.95 <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>Each round is fair (expected gain 0), yet the player is ruined 95% of the time: “fair” refers to the expected value, not to the chance of winning <b class="mk">R1</b> [2]</div></div><div class="msr"><span class="ml">(d)</span><div><i>F</i> = <i>N</i> with probability <i>k</i>/<i>N</i> and <i>F</i> = 0 with probability 1 − <i>k</i>/<i>N</i> <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>E(<i>F</i>) = <i>N</i> · <i>k</i>/<i>N</i> + 0 = <i>k</i> <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>On average the player ends with exactly what they started with: the game is fair in expectation, even though most players lose, as in part (c) <b class="mk">R1</b> [3]</div></div></div></article><article class="ibq" id="ibq3" role="tabpanel" hidden><h3>Question 3: The unfair game <span class="mkt">[20 marks]</span></h3><p class="stem">Now <i>p</i> ≠ <i>q</i>. The recurrence becomes <i>P<sub>k</sub></i> = <i>pP</i><sub><i>k</i>+1</sub> + <i>qP</i><sub><i>k</i>−1</sub>, with <i>P</i><sub>0</sub> = 0 and <i>P<sub>N</sub></i> = 1. Let <i>r</i> = <i>q</i>/<i>p</i> and <i>d<sub>k</sub></i> = <i>P</i><sub><i>k</i>+1</sub> − <i>P<sub>k</sub></i>.</p><div class="part"><span class="lbl">(a)</span><div class="txt">Show that <i>d<sub>k</sub></i> = <i>r d</i><sub><i>k</i>−1</sub> for 1 ≤ <i>k</i> ≤ <i>N</i> − 1. <span class="mkt">[3]</span></div></div><div class="part"><span class="lbl">(b)</span><div class="txt">Hence show that<span class="eq m"><i>P<sub>k</sub></i> = (1 − <i>r<sup>k</sup></i>) / (1 − <i>r<sup>N</sup></i>)</span> <span class="mkt">[5]</span></div></div><p class="stem">In European roulette, a bet on red wins with probability <i>p</i> = 18/37.</p><div class="part"><span class="lbl">(c)</span><div class="txt">A player starts with 10 coins, bets 1 coin on red each round and aims for 20 coins. Find the probability that the player reaches the goal. Give your answer to 3 significant figures. <span class="mkt">[3]</span><div class="sets"><button class="set" data-id="q3c" aria-pressed="false">Set up simulator</button></div></div></div><div class="part"><span class="lbl">(d)</span><div class="txt">Compare your answer to (c) with the fair game of Question 2, and comment. <span class="mkt">[2]</span></div></div><div class="part"><span class="lbl">(e)</span><div class="txt">Consider a casino with unlimited money, so that <i>N</i> → ∞. Find the limit of <i>P<sub>k</sub></i> when (i) <i>p</i> &lt; ½ and (ii) <i>p</i> &gt; ½, and interpret each result. <span class="mkt">[4]</span><div class="sets"><button class="set" data-id="q3e" aria-pressed="false">Set up simulator</button></div></div></div><div class="part"><span class="lbl">(f)</span><div class="txt">A second player also starts with 10 coins and aims for 20, but stakes all 10 coins on red in a single round. Find this player’s probability of reaching the goal. Hence state, with a reason, which strategy is better when the game is against you. Use the simulator, with a stake of 10 coins, to check your answer. <span class="mkt">[3]</span><div class="sets"><button class="set" data-id="q3f" aria-pressed="false">Set up simulator</button></div></div></div><button class="solb" aria-expanded="false">Show solution</button><div class="sol" hidden><p class="msn">Marks follow IB conventions: <b>M</b> = method, <b>A</b> = accuracy (depends on the preceding M), <b>R</b> = reasoning, <b>AG</b> = answer given (no extra mark for writing it). Award follow-through (FT) marks for correct work based on an earlier wrong answer, unless the question is a “show that”.</p><div class="msr"><span class="ml">(a)</span><div>Write <i>P<sub>k</sub></i> = (<i>p</i> + <i>q</i>)<i>P<sub>k</sub></i> = <i>pP<sub>k</sub></i> + <i>qP<sub>k</sub></i> <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div><i>p</i>(<i>P</i><sub><i>k</i>+1</sub> − <i>P<sub>k</sub></i>) = <i>q</i>(<i>P<sub>k</sub></i> − <i>P</i><sub><i>k</i>−1</sub>) <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>Divide by <i>p</i>: <i>d<sub>k</sub></i> = <i>r d</i><sub><i>k</i>−1</sub> <b class="mk">A1 AG</b> [3]</div></div><div class="msr"><span class="ml">(b)</span><div><i>d<sub>k</sub></i> = <i>r<sup>k</sup> d</i><sub>0</sub> and <i>d</i><sub>0</sub> = <i>P</i><sub>1</sub> − <i>P</i><sub>0</sub> = <i>P</i><sub>1</sub> <b class="mk">M1 A1</b></div></div><div class="msr"><span class="ml"></span><div><i>P<sub>k</sub></i> = <i>d</i><sub>0</sub> + <i>d</i><sub>1</sub> + … + <i>d</i><sub><i>k</i>−1</sub> = <i>P</i><sub>1</sub>(1 + <i>r</i> + … + <i>r</i><sup><i>k</i>−1</sup>) = <i>P</i><sub>1</sub>(1 − <i>r<sup>k</sup></i>)/(1 − <i>r</i>), since <i>r</i> ≠ 1 <b class="mk">M1 A1</b></div></div><div class="msr"><span class="ml"></span><div><i>P<sub>N</sub></i> = 1 gives <i>P</i><sub>1</sub> = (1 − <i>r</i>)/(1 − <i>r<sup>N</sup></i>); substituting gives <i>P<sub>k</sub></i> = (1 − <i>r<sup>k</sup></i>)/(1 − <i>r<sup>N</sup></i>) <b class="mk">A1 AG</b> [5]</div></div><div class="msr"><span class="ml">(c)</span><div><i>r</i> = (19/37)/(18/37) = 19/18 <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div><i>P</i><sub>10</sub> = (1 − (19/18)<sup>10</sup>)/(1 − (19/18)<sup>20</sup>) <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>= 0.368 <b class="mk">A1</b> [3]</div></div><div class="msr"><span class="ml">(d)</span><div>In a fair game the probability would be 10/20 = 0.5 <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>A small disadvantage in each round (about 2.7%) cuts the chance of success by about 13 percentage points, because the edge acts on every one of many rounds <b class="mk">R1</b> [2]</div></div><div class="msr"><span class="ml">(e)(i)</span><div><i>p</i> &lt; ½ gives <i>r</i> &gt; 1, so <i>r<sup>N</sup></i> → ∞ and <i>P<sub>k</sub></i> → 0 <b class="mk">M1 A1</b>. Against a casino with unlimited money, ruin is certain.</div></div><div class="msr"><span class="ml">(e)(ii)</span><div><i>p</i> &gt; ½ gives <i>r</i> &lt; 1, so <i>r<sup>N</sup></i> → 0 and <i>P<sub>k</sub></i> → 1 − <i>r<sup>k</sup></i> <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>The player has probability 1 − <i>r<sup>k</sup></i> of never being ruined: with an edge, there is a real chance of playing forever <b class="mk">R1</b> [4]</div></div><div class="msr note"><span></span><div>The R1 needs an interpretation of both limits.</div></div><div class="msr"><span class="ml">(f)</span><div>One bet of 10 coins: P(reach 20) = 18/37 = 0.486 <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>0.486 &gt; 0.368, so the bold strategy is better <b class="mk">R1</b></div></div><div class="msr"><span class="ml"></span><div>When <i>p</i> &lt; ½ every round favours the casino; playing fewer rounds gives the house edge fewer chances to act <b class="mk">R1</b> [3]</div></div></div></article><article class="ibq" id="ibq4" role="tabpanel" hidden><h3>Question 4: How long the game lasts <span class="mkt">[16 marks]</span></h3><p class="stem">Let <i>D<sub>k</sub></i> be the expected number of rounds until the game ends, for a player who starts with <i>k</i> coins. For the fair game (<i>p</i> = <i>q</i> = ½),<span class="eq m"><i>D<sub>k</sub></i> = 1 + ½<i>D</i><sub><i>k</i>+1</sub> + ½<i>D</i><sub><i>k</i>−1</sub>, &nbsp; <i>D</i><sub>0</sub> = <i>D<sub>N</sub></i> = 0</span></p><div class="part"><span class="lbl">(a)</span><div class="txt">Explain why the term 1 appears in this recurrence. <span class="mkt">[1]</span></div></div><div class="part"><span class="lbl">(b)</span><div class="txt">Show that <i>D<sub>k</sub></i> = <i>k</i>(<i>N</i> − <i>k</i>) satisfies the recurrence and both boundary conditions. <span class="mkt">[4]</span></div></div><div class="part"><span class="lbl">(c)</span><div class="txt">Suppose <i>E<sub>k</sub></i> is any other solution of the recurrence with <i>E</i><sub>0</sub> = <i>E<sub>N</sub></i> = 0. By considering <i>G<sub>k</sub></i> = <i>E<sub>k</sub></i> − <i>k</i>(<i>N</i> − <i>k</i>), prove that <i>E<sub>k</sub></i> = <i>k</i>(<i>N</i> − <i>k</i>) for all <i>k</i>. <span class="mkt">[5]</span></div></div><div class="part"><span class="lbl">(d)</span><div class="txt">For the unfair game it can be shown that<span class="eq m"><i>D<sub>k</sub></i> = <i>k</i>/(<i>q</i> − <i>p</i>) − <i>N P<sub>k</sub></i>/(<i>q</i> − <i>p</i>)</span>Find <i>D</i><sub>10</sub> for the roulette player in Question 3(c). <span class="mkt">[3]</span><div class="sets"><button class="set" data-id="q4d" aria-pressed="false">Set up simulator</button></div></div></div><div class="part"><span class="lbl">(e)</span><div class="txt">A player in a fair game starts with 2 coins and aims for 40. Find the expected length of the game. Using your answer to Question 2(c), comment on what this player usually experiences. <span class="mkt">[3]</span><div class="sets"><button class="set" data-id="q4e" aria-pressed="false">Set up simulator</button></div></div></div><button class="solb" aria-expanded="false">Show solution</button><div class="sol" hidden><p class="msn">Marks follow IB conventions: <b>M</b> = method, <b>A</b> = accuracy (depends on the preceding M), <b>R</b> = reasoning, <b>AG</b> = answer given (no extra mark for writing it). Award follow-through (FT) marks for correct work based on an earlier wrong answer, unless the question is a “show that”.</p><div class="msr"><span class="ml">(a)</span><div>One round is always played before the player reaches <i>k</i> + 1 or <i>k</i> − 1, from where the expected remaining time is <i>D</i><sub><i>k</i>+1</sub> or <i>D</i><sub><i>k</i>−1</sub> <b class="mk">R1</b> [1]</div></div><div class="msr"><span class="ml">(b)</span><div><i>D</i><sub>0</sub> = 0 · <i>N</i> = 0 and <i>D<sub>N</sub></i> = <i>N</i> · 0 = 0 <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>RHS = 1 + ½(<i>k</i> + 1)(<i>N</i> − <i>k</i> − 1) + ½(<i>k</i> − 1)(<i>N</i> − <i>k</i> + 1) <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>(<i>k</i> + 1)(<i>N</i> − <i>k</i> − 1) + (<i>k</i> − 1)(<i>N</i> − <i>k</i> + 1) = 2<i>k</i>(<i>N</i> − <i>k</i>) − 2 <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>RHS = 1 + <i>k</i>(<i>N</i> − <i>k</i>) − 1 = <i>k</i>(<i>N</i> − <i>k</i>) = LHS <b class="mk">A1</b> [4]</div></div><div class="msr"><span class="ml">(c)</span><div>Subtracting the two recurrences, the constant 1 cancels: <i>G<sub>k</sub></i> = ½<i>G</i><sub><i>k</i>+1</sub> + ½<i>G</i><sub><i>k</i>−1</sub> <b class="mk">M1 A1</b></div></div><div class="msr"><span class="ml"></span><div><i>G</i><sub>0</sub> = <i>E</i><sub>0</sub> − 0 = 0 and <i>G<sub>N</sub></i> = <i>E<sub>N</sub></i> − 0 = 0 <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>As in Question 2(b), <i>G<sub>k</sub></i> is arithmetic, so <i>G<sub>k</sub></i> = <i>kd</i> <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div><i>G<sub>N</sub></i> = <i>Nd</i> = 0 gives <i>d</i> = 0, so <i>G<sub>k</sub></i> = 0 and <i>E<sub>k</sub></i> = <i>k</i>(<i>N</i> − <i>k</i>) for all <i>k</i> <b class="mk">A1</b> [5]</div></div><div class="msr"><span class="ml">(d)</span><div><i>q</i> − <i>p</i> = 19/37 − 18/37 = 1/37 <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div><i>D</i><sub>10</sub> = 37 × 10 − 37 × 20 × 0.36803 <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>= 97.7 rounds <b class="mk">A1</b> [3]</div></div><div class="msr note"><span></span><div>FT from 3(c). Using <i>P</i><sub>10</sub> = 0.368 rounded gives 97.7 as well.</div></div><div class="msr"><span class="ml">(e)</span><div><i>D</i><sub>2</sub> = 2 × 38 = 76 rounds <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>The player is ruined with probability 0.95 <b class="mk">R1</b></div></div><div class="msr"><span class="ml"></span><div>So the player almost always loses everything, but the game still lasts 76 rounds on average: rare long winning runs raise the mean, and the player gets a long game before losing <b class="mk">R1</b> [3]</div></div></div></article><article class="ibq" id="ibq5" role="tabpanel" hidden><h3>Question 5: Simulation inquiry <span class="mkt">[14 marks]</span></h3><p class="stem">Use the simulator. Each part has a set-up button that chooses the mode and settings, with 500 walkers at top speed. To repeat a run, press Run again.</p><div class="part"><span class="lbl">(a)</span><div class="txt">Set up the fair game with <i>k</i> = 10 and <i>N</i> = 20 and run it until every game has ended. Record <i>R</i>, the number of players ruined. (i) Assuming the model of Question 2, state the distribution of <i>R</i>. (ii) Find the probability that, under this model, <i>R</i> differs from 250 by at least as much as your result did. (iii) Comment on whether your simulation supports the model. <span class="mkt">[5]</span><div class="sets"><button class="set" data-id="q5a" aria-pressed="false">Set up simulator</button></div></div></div><div class="part"><span class="lbl">(b)</span><div class="txt">Use the free walk with <i>p</i> = 0.5. For <i>n</i> = 100, 400 and 1600 rounds, run the simulation and record the spread (SD) <i>s</i> shown at the end. (i) Plot ln <i>s</i> against ln <i>n</i> and find the gradient of the line of best fit. (ii) Use Question 1(c) to find the theoretical gradient and intercept of this line. (iii) Compare your results with the theory. <span class="mkt">[6]</span><div class="sets"><button class="set" data-id="q5b-100" aria-pressed="false">Set up n = 100</button><button class="set" data-id="q5b-400" aria-pressed="false">Set up n = 400</button><button class="set" data-id="q5b-1600" aria-pressed="false">Set up n = 1600</button></div></div></div><div class="part"><span class="lbl">(c)</span><div class="txt">Set up the roulette game (<i>p</i> = 18/37, <i>k</i> = 10, <i>N</i> = 20) and run it three times. Record the average game length each time, and compare with your answer to Question 4(d). Use the “How long the games last” chart to explain why the simulated average varies so much between runs. <span class="mkt">[3]</span><div class="sets"><button class="set" data-id="q5c" aria-pressed="false">Set up simulator</button></div></div></div><button class="solb" aria-expanded="false">Show solution</button><div class="sol" hidden><p class="msn">Marks follow IB conventions: <b>M</b> = method, <b>A</b> = accuracy (depends on the preceding M), <b>R</b> = reasoning, <b>AG</b> = answer given (no extra mark for writing it). Award follow-through (FT) marks for correct work based on an earlier wrong answer, unless the question is a “show that”.</p><div class="msr note"><span></span><div>Answers depend on the student’s own runs. The worked figures below are examples.</div></div><div class="msr"><span class="ml">(a)(i)</span><div><i>R</i> ~ B(500, 0.5) <b class="mk">A1</b>. Accept any statement that the 500 games are independent, each with probability of ruin 1 − 10/20 = 0.5.</div></div><div class="msr"><span class="ml">(a)(ii)</span><div>Example: <i>R</i> = 262, so |<i>R</i> − 250| = 12 <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>P(<i>R</i> ≥ 262 or <i>R</i> ≤ 238) = 2P(<i>R</i> ≥ 262) by symmetry <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>= 0.304 <b class="mk">A1</b></div></div><div class="msr"><span class="ml">(a)(iii)</span><div>The probability is well above 0.05, so the result is consistent with the model <b class="mk">R1</b> [5]</div></div><div class="msr note"><span></span><div>Award R1 for any conclusion that follows from comparing the student’s own probability with a stated threshold.</div></div><div class="msr"><span class="ml">(b)(i)</span><div>Example data: <i>n</i> = 100, 400, 1600 give <i>s</i> ≈ 10, 20, 40. ln <i>n</i> = 4.61, 5.99, 7.38 and ln <i>s</i> = 2.30, 3.00, 3.69 <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>Gradient ≈ 0.50 (accept 0.45 to 0.55) <b class="mk">A1</b></div></div><div class="msr"><span class="ml">(b)(ii)</span><div>From 1(c), <i>s</i> = 2√(<i>n</i> · ½ · ½) = √<i>n</i>, so ln <i>s</i> = ½ ln <i>n</i> <b class="mk">M1</b></div></div><div class="msr"><span class="ml"></span><div>Gradient ½ <b class="mk">A1</b>, intercept 0 <b class="mk">A1</b></div></div><div class="msr"><span class="ml">(b)(iii)</span><div>The simulated gradient and intercept are close to ½ and 0. Small differences come from random variation in a finite sample of 500 walkers <b class="mk">R1</b> [6]</div></div><div class="msr"><span class="ml">(c)</span><div>Three averages recorded and compared with 97.7, for example 91.4, 104.2, 99.0 <b class="mk">A1</b></div></div><div class="msr"><span class="ml"></span><div>The chart shows that game lengths are strongly skewed to the right, with a long tail of very long games <b class="mk">R1</b></div></div><div class="msr"><span class="ml"></span><div>A few very long games have a large effect on the mean, so the sample mean varies a lot between runs <b class="mk">R1</b> [3]</div></div></div></article>
+  </div>
+</section>
+<!--IB-END-->
+
+<style>
+.charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-top:16px}
+.chart{padding:16px}.chart h3{font-size:19px}.chart p{margin:4px 0 8px;font-size:14px;color:var(--mute)}
+.fig2{height:250px}.fig2 svg{display:block;width:100%;height:100%}
+.gl{stroke:var(--line);stroke-width:1}.dash{stroke:var(--mute);stroke-width:1.2;stroke-dasharray:4 4;fill:none}
+.cur{stroke:var(--ink);stroke-width:2;fill:none}.simc{stroke:var(--teal);stroke-width:2.2;fill:none}
+.lab{fill:var(--mute);font:12px Jost,sans-serif}.f-t{fill:var(--teal)}.f-r{fill:var(--red)}.f-m{fill:var(--mute);opacity:.55}
+.ring{fill:var(--card);stroke:var(--ink);stroke-width:2}.ci{stroke:var(--teal);stroke-width:2}
+@media(max-width:760px){.charts{grid-template-columns:minmax(0,1fr)}}
+</style>
+<section class="wrap charts">
+  <div class="card chart"><h3 id="haT"></h3><p id="haS"></p><div class="fig2" id="ca"></div></div>
+  <div class="card chart"><h3 id="hbT"></h3><p id="hbS"></p><div class="fig2" id="cb"></div></div>
+</section>
+
+<style>
+.notes{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px 40px;margin:16px auto 0;padding:clamp(20px,3vw,36px)}
+.notes h2{font-size:22px;color:var(--red);margin-bottom:6px}.notes p,.notes li{max-width:62ch}.notes p{margin:0 0 10px}
+.m{font-family:"Cambria Math","STIX Two Math","Times New Roman",serif;font-size:17px;white-space:nowrap}
+.eq{display:block;margin:8px 0 12px;padding:8px 12px;border-left:3px solid var(--teal);background:var(--field);border-radius:0 8px 8px 0;overflow-x:auto}
+.notes ul{margin:0;padding-left:20px}.notes li{margin-bottom:6px}
+.notes a,footer a{color:var(--teal)}
+footer{text-align:center;color:var(--mute);font-size:14px;padding:26px 0 36px}
+</style>
+<section class="wrap"><div class="card notes">
+  <div>
+    <h2>The game</h2>
+    <p>You start with <span class="m"><i>k</i></span> coins. Each round you win one coin with probability <span class="m"><i>p</i></span> or lose one with probability <span class="m"><i>q</i> = 1 − <i>p</i></span>. (The stake slider lets you bet more per round; a bet never exceeds what you hold or still need.) You stop when you reach the goal <span class="m"><i>N</i></span> or go broke at 0. Your capital is a <em>random walk</em> with two absorbing walls.</p>
+    <h2>Chance of reaching the goal</h2>
+    <p>Call it <span class="m"><i>P<sub>k</sub></i></span>. Look at the first round: you go up or down, then face the same problem again.</p>
+    <span class="eq m"><i>P<sub>k</sub></i> = <i>p</i>·<i>P</i><sub><i>k</i>+1</sub> + <i>q</i>·<i>P</i><sub><i>k</i>−1</sub>,&nbsp;&nbsp; <i>P</i><sub>0</sub> = 0,&nbsp; <i>P<sub>N</sub></i> = 1</span>
+    <p>For a fair game (<span class="m"><i>p</i> = <i>q</i></span>) the answer is a straight line, <span class="m"><i>P<sub>k</sub></i> = <i>k</i>/<i>N</i></span>. Otherwise, with <span class="m"><i>r</i> = <i>q</i>/<i>p</i></span>:</p>
+    <span class="eq m"><i>P<sub>k</sub></i> = (1 − <i>r<sup>k</sup></i>) / (1 − <i>r<sup>N</sup></i>)</span>
+  </div>
+  <div>
+    <h2>How long a game lasts</h2>
+    <p>The expected number of rounds <span class="m"><i>D<sub>k</sub></i></span> obeys almost the same recurrence, with one round added each step:</p>
+    <span class="eq m"><i>D<sub>k</sub></i> = 1 + <i>p</i>·<i>D</i><sub><i>k</i>+1</sub> + <i>q</i>·<i>D</i><sub><i>k</i>−1</sub>,&nbsp;&nbsp; <i>D</i><sub>0</sub> = <i>D<sub>N</sub></i> = 0</span>
+    <p>Fair game: <span class="m"><i>D<sub>k</sub></i> = <i>k</i>(<i>N</i> − <i>k</i>)</span>. Otherwise <span class="m"><i>D<sub>k</sub></i> = <i>k</i>/(<i>q</i>−<i>p</i>) − <i>N</i>·<i>P<sub>k</sub></i>/(<i>q</i>−<i>p</i>)</span>.</p>
+    <h2>Without walls</h2>
+    <p>After <span class="m"><i>n</i></span> rounds the position has mean <span class="m"><i>n</i>(<i>p</i> − <i>q</i>)</span> and standard deviation <span class="m">2√(<i>pq n</i>)</span>. The spread grows like <span class="m">√<i>n</i></span>, not like <span class="m"><i>n</i></span>, and the positions follow the same binomial law as <a href="https://lacostinois-bot.github.io/Plinko-binomial-distribution/">Plinko</a> and <a href="https://lacostinois-bot.github.io/Lattice-paths/">Lattice Paths</a>.</p>
+  </div>
+  <div>
+    <h2>Things to try</h2>
+    <ul>
+      <li><b>Fair coin.</b> Half the walkers go broke, and games last about <span class="m"><i>k</i>(<i>N</i>−<i>k</i>)</span> = 100 rounds.</li>
+      <li><b>Roulette on red.</b> <span class="m"><i>p</i> = 18/37</span> looks almost fair. Watch how much the chance of ruin grows anyway.</li>
+      <li><b>A rich casino.</b> Keep <span class="m"><i>p</i> &lt; ½</span> and raise <span class="m"><i>N</i></span>: ruin becomes almost certain.</li>
+      <li><b>Long shot.</b> A fair game from <span class="m"><i>k</i> = 2</span> to <span class="m"><i>N</i> = 40</span>: 95% go broke, yet the game is fair on average.</li>
+      <li><b>Bold play.</b> On roulette from 10 to 20, raise the stake to 10 coins: one all-or-nothing bet beats many small ones when the odds are against you.</li>
+      <li><b>Free walk.</b> Quadruple the rounds and the spread only doubles.</li>
+    </ul>
+  </div>
+</div></section>
+<footer>Part of <a href="https://lacostinois-bot.github.io/P_Lacoste-projects/">P Lacoste · Experiments in Mathematics and Art</a></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const cv=$('cv'),fig=$('fig'),ctx=cv.getContext('2d');
+const layer=document.createElement('canvas'),lx=layer.getContext('2d');
+const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
+const col=v=>{probe.style.color=`var(${v})`;return getComputedStyle(probe).color};
+const rgba=(c,a)=>c.startsWith('rgba')?c:c.replace('rgb(','rgba(').replace(')',`,${a})`);
+const PRE=[{n:'Fair coin',p:.5,k:10,N:20},{n:'Roulette on red',p:18/37,k:10,N:20},{n:'A rich casino',p:18/37,k:10,N:60},{n:'Small edge for you',p:.53,k:5,N:40},{n:'Long shot',p:.5,k:2,N:40},{n:'Bold play',p:18/37,k:10,N:20,st:10}];
+const DRAW=200,PAD={l:44,r:14,t:14,b:30};
+const S={mode:'ruin',running:false,walkers:[],xMax:100,lo:0,hi:20,t:0,sdHist:[],sp:8,dirty:true,needR:true};
+let C={},Wd=0,Hd=0;
+let pOv=null;
+const P=()=>({p:pOv??+$('p').value,k:+$('k').value,N:+$('N').value,T:+$('T').value,W:+$('W').value,st:+$('st').value});
+const pct=x=>(100*x).toFixed(1)+'%';
+const fmt=t=>t>=10000?(t/1000).toFixed(t%1000?1:0)+'k':String(t);
+let EX={key:''};
+function exact(){
+  const key=S.p+'|'+S.N+'|'+S.st;if(EX.key===key)return EX;
+  const N=S.N,p=S.p,q=1-p,st=S.st,P=new Float64Array(N+1),D=new Float64Array(N+1);
+  if(st===1){for(let k=0;k<=N;k++){const t=theory(p,k,N);P[k]=t.win;D[k]=t.dur}}
+  else{
+    const n=N-1,A=[];
+    for(let i=1;i<N;i++){const row=new Float64Array(n+2),b=Math.min(st,i,N-i),up=i+b,dn=i-b;row[i-1]=1;
+      if(up>=N)row[n]+=p;else row[up-1]-=p;if(dn>0)row[dn-1]-=q;row[n+1]=1;A.push(row)}
+    for(let c=0;c<n;c++){let m=c;for(let r=c+1;r<n;r++)if(Math.abs(A[r][c])>Math.abs(A[m][c]))m=r;[A[c],A[m]]=[A[m],A[c]];
+      for(let r=0;r<n;r++){if(r===c)continue;const f=A[r][c]/A[c][c];if(f)for(let j=c;j<n+2;j++)A[r][j]-=f*A[c][j]}}
+    P[N]=1;for(let i=1;i<N;i++){P[i]=A[i-1][n]/A[i-1][i-1];D[i]=A[i-1][n+1]/A[i-1][i-1]}
+  }
+  EX={key,P,D};return EX;
+}
+function theory(p,k,N){const q=1-p;if(Math.abs(p-q)<1e-9)return{win:k/N,dur:k*(N-k)};const r=q/p,win=(1-r**k)/(1-r**N);return{win,dur:k/(q-p)-N/(q-p)*win}}
+function ticks(a,b,n,minStep=0){const span=b-a;if(span<=0)return[a];let st=10**Math.floor(Math.log10(span/n));const m=span/n/st;st*=m>5?10:m>2?5:m>1?2:1;st=Math.max(st,minStep);const out=[];for(let v=Math.ceil(a/st)*st;v<=b+1e-9;v+=st)out.push(Math.round(v*1e6)/1e6);return out}
+
+const X=t=>PAD.l+t/S.xMax*(Wd-PAD.l-PAD.r);
+const Y=v=>PAD.t+(S.hi-v)/(S.hi-S.lo)*(Hd-PAD.t-PAD.b);
+const nDrawn=()=>Math.min(DRAW,S.walkers.length);
+const aRun=()=>Math.min(.55,Math.max(.07,2.5/Math.sqrt(nDrawn())));
+const aDone=()=>Math.min(.75,Math.max(.12,4/Math.sqrt(nDrawn())));
+
+function size(){
+  const r=fig.getBoundingClientRect(),dpr=Math.min(devicePixelRatio||1,2);Wd=r.width;Hd=r.height;
+  for(const c of[cv,layer]){c.width=Math.max(1,Math.round(Wd*dpr));c.height=Math.max(1,Math.round(Hd*dpr))}
+  ctx.setTransform(dpr,0,0,dpr,0,0);lx.setTransform(dpr,0,0,dpr,0,0);
+  C={ink:col('--ink'),mute:col('--mute'),line:col('--line'),red:col('--red'),teal:col('--teal'),card:col('--card')};
+  fullRedraw();S.needR=true;
+}
+function push(w,v){if(!w.path)return;if(w.len===w.path.length){const a=new Int16Array(w.len*2);a.set(w.path);w.path=a}w.path[w.len++]=v}
+
+function reset(){
+  const q=P();Object.assign(S,{p:q.p,k:q.k,N:q.N,T:q.T,st:S.mode==='ruin'?q.st:1,t:0});
+  const start=S.mode==='ruin'?q.k:0;
+  S.walkers=Array.from({length:q.W},(_,i)=>{const w={pos:start,t:0,done:false,res:0,len:1,path:i<DRAW?new Int16Array(256):null};if(w.path)w.path[0]=start;return w});
+  if(S.mode==='ruin'){S.xMax=Math.max(40,Math.ceil(exact().D[q.k]*2.5));S.lo=0;S.hi=q.N}
+  else{const mu=2*q.p-1,sd=2*Math.sqrt(q.p*(1-q.p)),sp=3.2*sd*Math.sqrt(q.T);S.xMax=q.T;S.lo=Math.floor(Math.min(0,mu*q.T)-sp);S.hi=Math.ceil(Math.max(0,mu*q.T)+sp)}
+  S.sdHist=[[0,0]];fullRedraw();S.needR=true;S.dirty=true;btn();
+}
+
+function advance(n){
+  const ruin=S.mode==='ruin',p=S.p,N=S.N,T=S.T,st=S.st||1,starts=[],ended=[];let maxT=0;
+  for(const w of S.walkers){
+    if(w.done)continue;
+    const i0=w.len-1;let v=w.pos,t=w.t;
+    for(let s=0;s<n;s++){
+      const b=ruin?Math.min(st,v,N-v):1;v+=Math.random()<p?b:-b;t++;push(w,v);
+      if(ruin){if(v<=0||v>=N){w.done=true;w.res=v>=N?1:-1;break}}
+      else if(t>=T){w.done=true;w.res=Math.sign(v);break}
+    }
+    w.pos=v;w.t=t;if(t>maxT)maxT=t;
+    if(w.path)starts.push([w,i0]);if(w.done)ended.push(w);
+  }
+  S.t=Math.max(S.t,maxT);
+  if(!ruin){let s=0,s2=0;for(const w of S.walkers){s+=w.pos;s2+=w.pos*w.pos}const m=s/S.walkers.length;S.sdHist.push([S.t,Math.sqrt(Math.max(0,s2/S.walkers.length-m*m))])}
+  S.dirty=true;S.needR=true;
+  if(ruin&&maxT>S.xMax){while(S.xMax<maxT)S.xMax*=2;fullRedraw();return}
+  lx.lineWidth=1;lx.strokeStyle=rgba(C.mute,aRun());lx.beginPath();
+  for(const[w,i0]of starts){lx.moveTo(X(i0),Y(w.path[i0]));for(let i=i0+1;i<w.len;i++)lx.lineTo(X(i),Y(w.path[i]))}
+  lx.stroke();
+  for(const w of ended)if(w.path)strokeOne(w);
+}
+function line(w){lx.moveTo(X(0),Y(w.path[0]));for(let i=1;i<w.len;i++)lx.lineTo(X(i),Y(w.path[i]))}
+function strokeOne(w){lx.lineWidth=1;lx.strokeStyle=rgba(w.res>0?C.teal:w.res<0?C.red:C.mute,aDone());lx.beginPath();line(w);lx.stroke()}
+function fullRedraw(){
+  if(!Wd)return;lx.clearRect(0,0,Wd,Hd);const ws=S.walkers.filter(w=>w.path);
+  lx.lineWidth=1;lx.strokeStyle=rgba(C.mute,aRun());lx.beginPath();for(const w of ws)if(!w.done)line(w);lx.stroke();
+  for(const w of ws)if(w.done)strokeOne(w);
+}
+function pill(txt,x,y,color,below){
+  ctx.font='600 13px Jost, sans-serif';const w=ctx.measureText(txt).width+14,h=22,yy=below?y+5:y-5-h;
+  ctx.fillStyle=C.card;ctx.beginPath();ctx.roundRect?ctx.roundRect(x,yy,w,h,11):ctx.rect(x,yy,w,h);ctx.fill();
+  ctx.fillStyle=color;ctx.textAlign='left';ctx.textBaseline='middle';ctx.fillText(txt,x+7,yy+h/2+1);
+}
+function render(){
+  if(!Wd)return;ctx.clearRect(0,0,Wd,Hd);
+  const x0=PAD.l,x1=Wd-PAD.r,y1=Hd-PAD.b,ruin=S.mode==='ruin';
+  ctx.font='12px Jost, sans-serif';ctx.lineWidth=1;ctx.fillStyle=C.mute;ctx.strokeStyle=C.line;
+  ctx.textAlign='right';ctx.textBaseline='middle';
+  for(const v of ticks(S.lo,S.hi,Hd<380?4:6,1)){const y=Y(v);ctx.beginPath();ctx.moveTo(x0,y);ctx.lineTo(x1,y);ctx.stroke();ctx.fillText(v,x0-7,y)}
+  ctx.textAlign='center';ctx.textBaseline='top';
+  for(const t of ticks(0,S.xMax,Wd<520?3:6,1))ctx.fillText(fmt(t),X(t),y1+8);
+  ctx.drawImage(layer,0,0,Wd,Hd);
+  if(ruin){
+    ctx.lineWidth=3;ctx.strokeStyle=C.teal;ctx.beginPath();ctx.moveTo(x0,Y(S.N));ctx.lineTo(x1,Y(S.N));ctx.stroke();
+    ctx.strokeStyle=C.red;ctx.beginPath();ctx.moveTo(x0,Y(0));ctx.lineTo(x1,Y(0));ctx.stroke();
+  }else{
+    const mu=2*S.p-1,sd=2*Math.sqrt(S.p*(1-S.p));ctx.setLineDash([5,5]);ctx.lineWidth=1.4;ctx.strokeStyle=rgba(C.ink,.7);
+    for(const z of[-2,0,2]){ctx.beginPath();for(let i=0;i<=80;i++){const t=i/80*S.xMax,v=mu*t+z*sd*Math.sqrt(t);i?ctx.lineTo(X(t),Y(v)):ctx.moveTo(X(t),Y(v))}ctx.stroke()}
+    ctx.setLineDash([]);
+  }
+  const w0=S.walkers[0];
+  if(w0&&w0.path){ctx.lineWidth=2.2;ctx.strokeStyle=C.ink;ctx.beginPath();ctx.moveTo(X(0),Y(w0.path[0]));for(let i=1;i<w0.len;i++)ctx.lineTo(X(i),Y(w0.path[i]));ctx.stroke()}
+  ctx.fillStyle=rgba(C.ink,.6);
+  for(const w of S.walkers){if(w.done)continue;ctx.beginPath();ctx.arc(X(w.t),Y(w.pos),2.2,0,7);ctx.fill()}
+  if(w0){ctx.fillStyle=C.ink;ctx.beginPath();ctx.arc(X(w0.t),Y(w0.pos),4.5,0,7);ctx.fill()}
+  if(ruin){pill(`Goal · ${S.N}`,x0+8,Y(S.N),C.teal,true);pill('Broke · 0',x0+8,Y(0),C.red,false)}
+  else pill('mean ± 2σ√n',x1-118,PAD.t+4,C.ink,true);
+}
+
+function story(){
+  const w=S.walkers[0];if(!w)return;const r=S.mode==='ruin';
+  let s=r?(w.done?(w.res>0?`reached the goal of <b>${S.N}</b> after <b>${w.t}</b> rounds`:`went broke after <b>${w.t}</b> rounds`):`has <b>${w.pos}</b> coins after <b>${w.t}</b> rounds`)
+         :`is at <b>${w.pos}</b> after <b>${w.t}</b> of ${S.T} rounds`;
+  $('story').innerHTML=`Walker 1 (bold line) ${s}. Across: rounds played. Up: ${r?'capital':'position'}.`+(S.walkers.length>DRAW?` Showing ${DRAW} of ${S.walkers.length} paths.`:'');
+}
+function tiles(){
+  const ws=S.walkers,n=ws.length;let rows;
+  if(S.mode==='ruin'){
+    let g=0,r=0,dur=0;for(const w of ws)if(w.done){w.res>0?g++:r++;dur+=w.t}
+    const f=g+r,E=exact(),th={win:E.P[S.k],dur:E.D[S.k]};
+    rows=[['t','Reached the goal',g,f?pct(g/f)+' of finished games':'no finished games yet'],['r','Went broke',r,f?pct(r/f)+' of finished games':'—'],
+      ['','Still playing',n-f,`after ${S.t} round${S.t===1?'':'s'}`],['','Chance of ruin',f?pct(r/f):'—',`exact: ${pct(1-th.win)}`],['','Average game length',f?(dur/f).toFixed(1):'—',`exact: ${th.dur.toFixed(1)} rounds`]];
+  }else{
+    let s=0,s2=0,up=0,dn=0;for(const w of ws){s+=w.pos;s2+=w.pos*w.pos;w.pos>0?up++:w.pos<0&&dn++}
+    const m=s/n,sd=Math.sqrt(Math.max(0,s2/n-m*m)),t=S.t;
+    rows=[['','Average position',m.toFixed(2),`theory: ${((2*S.p-1)*t).toFixed(2)}`],['','Spread (SD)',sd.toFixed(2),`theory: ${(2*Math.sqrt(S.p*(1-S.p)*t)).toFixed(2)}`],
+      ['t','Ahead',up,pct(up/n)],['r','Behind',dn,pct(dn/n)],['','Exactly even',n-up-dn,`after ${t} round${t===1?'':'s'}`]];
+  }
+  $('tiles').innerHTML=rows.map(([c,l,v,s])=>`<div class="card tile ${c}"><span>${l}</span><b>${v}</b><small>${s}</small></div>`).join('');
+}
+
+const empty=(W,H,m)=>`<text class=lab x=${W/2} y=${H/2} text-anchor=middle>${m}</text>`;
+function frame(W,H,ym,yl){const pl=42,pr=12,pt=12,pb=26;return{pl,pr,pt,pb,iw:W-pl-pr,ih:H-pt-pb}}
+function chRuinA(W,H){
+  const{pl,pt,iw,ih}=frame(W,H),N=S.N,xs=k=>pl+k/N*iw,ys=v=>pt+(1-v)*ih;let o='';
+  for(const v of[0,.5,1])o+=`<line class=gl x1=${pl} x2=${pl+iw} y1=${ys(v)} y2=${ys(v)} /><text class=lab x=${pl-6} y=${ys(v)+4} text-anchor=end>${v*100}%</text>`;
+  o+=`<line class=dash x1=${xs(0)} y1=${ys(0)} x2=${xs(N)} y2=${ys(1)} />`;
+  const E=exact();let d='';if(S.st===1){for(let i=0;i<=120;i++){const k=i/120*N,v=i===0?0:i===120?1:theory(S.p,k,N).win;d+=(i?'L':'M')+xs(k).toFixed(1)+','+ys(v).toFixed(1)}}else for(let k=0;k<=N;k++)d+=(k?'L':'M')+xs(k).toFixed(1)+','+ys(E.P[k]).toFixed(1);
+  o+=`<path class=cur d="${d}"/><line class=gl x1=${xs(S.k)} x2=${xs(S.k)} y1=${pt} y2=${pt+ih} />`;
+  let g=0,f=0;for(const w of S.walkers)if(w.done){f++;if(w.res>0)g++}
+  if(f){const ph=g/f,se=1.96*Math.sqrt(ph*(1-ph)/f);o+=`<line class=ci x1=${xs(S.k)} x2=${xs(S.k)} y1=${ys(Math.min(1,ph+se))} y2=${ys(Math.max(0,ph-se))} /><circle class=f-t cx=${xs(S.k)} cy=${ys(ph)} r=5 />`}
+  o+=`<circle class=ring cx=${xs(S.k)} cy=${ys(E.P[S.k])} r=4.5 />`;
+  const by=H-8;o+=`<text class=lab x=${xs(0)} y=${by} text-anchor=start>0</text><text class=lab x=${xs(N)} y=${by} text-anchor=end>N = ${N}</text>`;
+  if(xs(S.k)-xs(0)>30&&xs(N)-xs(S.k)>46)o+=`<text class=lab x=${xs(S.k)} y=${by} text-anchor=middle>k = ${S.k}</text>`;
+  return o;
+}
+function chRuinB(W,H){
+  const done=S.walkers.filter(w=>w.done);if(!done.length)return empty(W,H,'Finished games will appear here.');
+  const{pl,pt,iw,ih}=frame(W,H);let maxD=0;for(const w of done)maxD=Math.max(maxD,w.t);
+  const nb=Math.max(1,Math.min(30,maxD)),bw=maxD/nb,g=Array(nb).fill(0),r=Array(nb).fill(0);
+  for(const w of done){const i=Math.min(nb-1,Math.floor((w.t-.5)/bw));(w.res>0?g:r)[i]++}
+  let ym=1;for(let i=0;i<nb;i++)ym=Math.max(ym,g[i]+r[i]);
+  const bp=iw/nb;let o=`<line class=gl x1=${pl} x2=${pl+iw} y1=${pt+ih} y2=${pt+ih} /><line class=gl x1=${pl} x2=${pl+iw} y1=${pt} y2=${pt} /><text class=lab x=${pl-6} y=${pt+4} text-anchor=end>${ym}</text><text class=lab x=${pl-6} y=${pt+ih+4} text-anchor=end>0</text>`;
+  for(let i=0;i<nb;i++){const hr=r[i]/ym*ih,hg=g[i]/ym*ih,x=pl+i*bp+1,w=Math.max(1,bp-2);
+    if(hr)o+=`<rect class=f-r x=${x} y=${pt+ih-hr} width=${w} height=${hr} />`;if(hg)o+=`<rect class=f-t x=${x} y=${pt+ih-hr-hg} width=${w} height=${hg} />`}
+  const th=exact().D[S.k];
+  if(th<=maxD){const x=pl+th/maxD*iw;o+=`<line class=dash x1=${x} x2=${x} y1=${pt} y2=${pt+ih} /><text class=lab x=${x+5} y=${pt+14}>exact mean</text>`}
+  o+=`<text class=lab x=${pl} y=${H-8}>0</text><text class=lab x=${pl+iw} y=${H-8} text-anchor=end>${maxD} rounds</text>`;
+  return o+`<text class=lab x=${pl+iw/2} y=${H-8} text-anchor=middle><tspan class=f-t>■</tspan> goal  <tspan class=f-r>■</tspan> broke</text>`;
+}
+function chFreeA(W,H){
+  const ws=S.walkers,n=ws.length,t=S.t,{pl,pt,iw,ih}=frame(W,H),lo=S.lo,span=S.hi-S.lo;
+  let bw=2;while(span/bw>40)bw+=2;const nb=Math.ceil(span/bw)+1,c=Array(nb).fill(0);
+  for(const w of ws){const i=Math.floor((w.pos-lo)/bw);if(i>=0&&i<nb)c[i]++}
+  const mu=(2*S.p-1)*t,sd=2*Math.sqrt(S.p*(1-S.p)*t),phi=z=>Math.exp(-z*z/2)/Math.sqrt(2*Math.PI);
+  let ym=Math.max(1,...c);if(sd>0)ym=Math.max(ym,n*bw*phi(0)/sd);ym*=1.08;
+  const xs=v=>pl+(v-lo)/(nb*bw)*iw,bp=iw/nb;let o=`<line class=gl x1=${pl} x2=${pl+iw} y1=${pt+ih} y2=${pt+ih} />`;
+  for(let i=0;i<nb;i++)if(c[i]){const h=c[i]/ym*ih;o+=`<rect class=f-m x=${pl+i*bp+.5} y=${pt+ih-h} width=${Math.max(1,bp-1)} height=${h} />`}
+  if(sd>0){let d='';for(let i=0;i<=120;i++){const v=lo+i/120*nb*bw,y=pt+ih-n*bw*phi((v-mu)/sd)/sd/ym*ih;d+=(i?'L':'M')+xs(v).toFixed(1)+','+y.toFixed(1)}o+=`<path class=cur d="${d}"/>`}
+  o+=`<text class=lab x=${pl} y=${H-8}>${lo}</text><text class=lab x=${pl+iw} y=${H-8} text-anchor=end>${lo+nb*bw}</text>`;
+  if(xs(0)-pl>24&&pl+iw-xs(0)>34)o+=`<line class=gl x1=${xs(0)} x2=${xs(0)} y1=${pt} y2=${pt+ih} /><text class=lab x=${xs(0)} y=${H-8} text-anchor=middle>0</text>`;
+  return o;
+}
+function chFreeB(W,H){
+  const{pl,pt,iw,ih}=frame(W,H),k=2*Math.sqrt(S.p*(1-S.p)),h=S.sdHist;
+  let ym=k*Math.sqrt(S.xMax);for(const[,s]of h)ym=Math.max(ym,s);ym*=1.1;
+  const xs=t=>pl+t/S.xMax*iw,ys=v=>pt+ih-v/ym*ih;
+  let o=`<line class=gl x1=${pl} x2=${pl+iw} y1=${pt+ih} y2=${pt+ih} /><text class=lab x=${pl-6} y=${pt+ih+4} text-anchor=end>0</text><text class=lab x=${pl-6} y=${pt+10} text-anchor=end>${ym.toFixed(0)}</text>`;
+  let d='';for(let i=0;i<=100;i++){const t=i/100*S.xMax;d+=(i?'L':'M')+xs(t).toFixed(1)+','+ys(k*Math.sqrt(t)).toFixed(1)}o+=`<path class=dash d="${d}"/>`;
+  if(h.length>1){const st=Math.max(1,Math.floor(h.length/400));d='';for(let i=0;i<h.length;i+=st)d+=(i?'L':'M')+xs(h[i][0]).toFixed(1)+','+ys(h[i][1]).toFixed(1);o+=`<path class=simc d="${d}"/>`}
+  return o+`<text class=lab x=${pl} y=${H-8}>0</text><text class=lab x=${pl+iw} y=${H-8} text-anchor=end>${S.xMax} rounds</text>`;
+}
+const HEAD={ruin:[['Chance of reaching the goal, by starting capital','Line: exact formula (dashed: fair game). Dot: your simulation at k, with a 95% interval.'],['How long the games last','Finished games by number of rounds, coloured by outcome.']],
+  free:[['Where the walkers are now','Bars: walkers by position. Curve: the normal approximation.'],['The spread grows like √n','Spread of the positions over time (solid) against 2√(pq·n) (dashed).']]};
+function charts(){
+  const r=S.mode==='ruin',a=$('ca'),b=$('cb');
+  a.innerHTML=`<svg role="img" aria-label="${HEAD[S.mode][0][0]}">${(r?chRuinA:chFreeA)(a.clientWidth,a.clientHeight)}</svg>`;
+  b.innerHTML=`<svg role="img" aria-label="${HEAD[S.mode][1][0]}">${(r?chRuinB:chFreeB)(b.clientWidth,b.clientHeight)}</svg>`;
+}
+function heads(){const h=HEAD[S.mode];$('haT').textContent=h[0][0];$('haS').textContent=h[0][1];$('hbT').textContent=h[1][0];$('hbS').textContent=h[1][1]}
+
+function labels(){
+  const p=P().p,d=pOv!=null&&Math.abs(p*1000-Math.round(p*1000))>1e-6?4:3;$('pV').textContent=`p ${p.toFixed(d)} · q ${(1-p).toFixed(d)}`;
+  $('NV').textContent=$('N').value;$('kV').textContent=$('k').value;const sv=+$('st').value;$('stV').textContent=`${sv} coin${sv>1?'s':''}`;$('TV').textContent=$('T').value;$('WV').textContent=$('W').value;
+  S.sp=2**+$('sp').value;$('sV').textContent=`${S.sp} round${S.sp>1?'s':''} per frame`;
+}
+function btn(){const all=S.walkers.length&&S.walkers.every(w=>w.done);$('run').textContent=S.running?'Pause':all?'Run again':'Run'}
+function restart(){const was=S.running;reset();S.running=was;btn()}
+
+$('p').addEventListener('input',()=>{pOv=null});
+for(const id of['p','k','T','W','st'])$(id).addEventListener('input',()=>{labels();restart()});
+const stMax=N=>{const s=$('st');s.max=Math.max(1,Math.floor(N/2));if(+s.value>+s.max)s.value=s.max};
+$('N').addEventListener('input',()=>{const N=+$('N').value,k=$('k');k.max=N-1;if(+k.value>N-1)k.value=N-1;stMax(N);labels();restart()});
+$('sp').addEventListener('input',labels);
+$('run').onclick=()=>{if(S.walkers.every(w=>w.done))reset();S.running=!S.running;btn()};
+$('step').onclick=()=>{S.running=false;if(!S.walkers.every(w=>w.done))advance(1);btn()};
+$('reset').onclick=()=>{S.running=false;reset()};
+$('pre').innerHTML=PRE.map((p,i)=>`<button data-i="${i}">${p.n}</button>`).join('');
+$('pre').onclick=e=>{const b=e.target.closest('button');if(!b)return;const p=PRE[+b.dataset.i];
+  $('N').value=p.N;$('k').max=p.N-1;$('k').value=p.k;stMax(p.N);$('st').value=p.st||1;$('p').value=p.p;pOv=p.p;labels();reset();S.running=true;btn()};
+function setMode(m){S.mode=m;document.body.classList.toggle('free',m==='free');
+  for(const x of document.querySelectorAll('.seg button'))x.setAttribute('aria-pressed',x.dataset.mode===m);heads();size()}
+for(const b of document.querySelectorAll('.seg button'))b.onclick=()=>{S.running=false;setMode(b.dataset.mode);reset()};
+const R37=18/37,IB=[
+  {id:'q1d',n:'1(d)',m:'free',p:.5,T:400,W:500,s:5},
+  {id:'q1f',n:'1(f)',m:'free',p:.5,T:20,W:500,s:0},
+  {id:'q2c',n:'2(c)',m:'ruin',p:.5,k:2,N:40,W:500,s:6},
+  {id:'q3c',n:'3(c)',m:'ruin',p:R37,k:10,N:20,W:500,s:6},
+  {id:'q3f',n:'3(f)',m:'ruin',p:R37,k:10,N:20,W:500,s:3,st:10},
+  {id:'q3e',n:'3(e)',m:'ruin',p:R37,k:10,N:100,W:500,s:7},
+  {id:'q4d',n:'4(d)',m:'ruin',p:R37,k:10,N:20,W:500,s:6},
+  {id:'q4e',n:'4(e)',m:'ruin',p:.5,k:2,N:40,W:500,s:6},
+  {id:'q5a',n:'5(a)',m:'ruin',p:.5,k:10,N:20,W:500,s:10},
+  {id:'q5b-100',n:'5(b) n = 100',m:'free',p:.5,T:100,W:500,s:10},
+  {id:'q5b-400',n:'5(b) n = 400',m:'free',p:.5,T:400,W:500,s:10},
+  {id:'q5b-1600',n:'5(b) n = 1600',m:'free',p:.5,T:1600,W:500,s:10},
+  {id:'q5c',n:'5(c)',m:'ruin',p:R37,k:10,N:20,W:500,s:10}];
+function applyIB(o){
+  S.running=false;if(S.mode!==o.m)setMode(o.m);
+  pOv=o.p;$('p').value=o.p;if(o.N){$('N').value=o.N;$('k').max=o.N-1;$('k').value=o.k;stMax(o.N);$('st').value=o.st||1}if(o.T)$('T').value=o.T;
+  $('W').value=o.W;$('sp').value=o.s;labels();reset();S.running=true;btn();
+  for(const b of document.querySelectorAll('button.set'))b.setAttribute('aria-pressed',b.dataset.id===o.id);
+  openIB(true,false);tab(o.id[1]);
+}
+const ibSec=$('ib');
+function openIB(show,scroll){ibSec.hidden=!show;$('ibt').setAttribute('aria-expanded',show);if(show&&scroll)ibSec.scrollIntoView({behavior:'smooth',block:'start'})}
+$('ibt').onclick=()=>openIB(ibSec.hidden,true);
+function tab(n){for(const a of ibSec.querySelectorAll('.ibq'))a.hidden=a.id!=='ibq'+n;for(const b of ibSec.querySelectorAll('.ibtabs button'))b.setAttribute('aria-selected',b.dataset.q==n)}
+ibSec.addEventListener('click',e=>{
+  const t=e.target.closest('.ibtabs button');if(t){tab(t.dataset.q);return}
+  const s=e.target.closest('button.set');
+  if(s){const o=IB.find(x=>x.id===s.dataset.id);try{if(location.hash==='#'+o.id)applyIB(o);else location.hash=o.id}catch(err){applyIB(o)}
+    fig.scrollIntoView({behavior:'smooth',block:'start'});return}
+  const v=e.target.closest('button.solb');
+  if(v){const sol=v.nextElementSibling;sol.hidden=!sol.hidden;v.setAttribute('aria-expanded',!sol.hidden);v.textContent=sol.hidden?'Show solution':'Hide solution'}
+});
+let dl=null;const pdfs={};
+try{if(window.claude&&claude.use)claude.use('downloads').then(d=>{dl=d;if(d)for(const a of ibSec.querySelectorAll('a[data-pdf]')){const n=a.getAttribute('href');fetch(n).then(r=>r.ok?r.blob():null).then(b=>{if(b)pdfs[n]=b}).catch(()=>{})}}).catch(()=>{})}catch(e){}
+for(const a of ibSec.querySelectorAll('a[data-pdf]'))a.addEventListener('click',async e=>{
+  if(!dl)return;e.preventDefault();const n=a.getAttribute('href'),m=$('dlmsg');
+  try{const b=pdfs[n]||await (await fetch(n)).blob();await dl.save({filename:n,data:b});m.textContent=''}
+  catch(err){m.textContent=err&&err.code==='declined'?'':'The PDF could not be saved here.'}
+});
+const fromHash=()=>{let id='';try{id=location.hash.slice(1)}catch(e){}const o=IB.find(x=>x.id===id);if(o)applyIB(o)};
+addEventListener('hashchange',fromHash);
+try{if(window.top===window){const g=$('png');g.hidden=false;g.onclick=()=>{const a=document.createElement('a');a.download='gamblers-ruin.png';a.href=cv.toDataURL('image/png');a.click()}}}catch(e){}
+
+let last=0;
+function loop(now){
+  requestAnimationFrame(loop);
+  if(!Wd||!C.ink)size();
+  if(!Wd)return;
+  if(S.running){advance(S.sp);if(S.walkers.every(w=>w.done)){S.running=false;btn()}}
+  if(S.needR){render();S.needR=false}
+  if(S.dirty&&(now-last>150||!S.running)){tiles();story();charts();S.dirty=false;last=now}
+}
+const ro=new ResizeObserver(()=>{size();S.dirty=true});ro.observe(fig);
+const ro2=new ResizeObserver(()=>{S.dirty=true});ro2.observe($('ca'));
+const theme=()=>{size();S.dirty=true};
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',theme);
+const mo=new MutationObserver(theme);mo.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+labels();heads();reset();S.running=true;btn();fromHash();
+if(document.fonts)document.fonts.ready.then(()=>{S.needR=true;S.dirty=true});
+requestAnimationFrame(loop);
+}
+</script>
+</body></html>
